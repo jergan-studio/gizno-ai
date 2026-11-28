@@ -25,11 +25,13 @@ function addAI(content) {
   if (!parsed) {
     div.textContent = content;
     messagesEl.appendChild(div);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
     return;
   }
 
   div.appendChild(createCodeBox(parsed.code, parsed.explain));
   messagesEl.appendChild(div);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
 /* ---------------- CODE PARSER ---------------- */
@@ -73,10 +75,14 @@ function createCodeBox(code, explain) {
   copy.className = "copy-btn";
   copy.textContent = "Copy";
 
-  copy.onclick = () => {
-    navigator.clipboard.writeText(code);
-    copy.textContent = "Copied!";
-    setTimeout(() => (copy.textContent = "Copy"), 1200);
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      copy.textContent = "Copied!";
+      setTimeout(() => (copy.textContent = "Copy"), 1200);
+    } catch {
+      copy.textContent = "Copy failed";
+    }
   };
 
   tab1.onclick = () => {
@@ -104,10 +110,14 @@ function createCodeBox(code, explain) {
   return box;
 }
 
-/* ---------------- GROQ AI (FIXED + DEBUG) ---------------- */
+/* ---------------- GROQ AI ---------------- */
 
 async function askAI(text) {
-  addAI("Thinking...");
+  const thinking = document.createElement("div");
+  thinking.className = "msg ai";
+  thinking.textContent = "Thinking...";
+  messagesEl.appendChild(thinking);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
 
   try {
     const res = await fetch(
@@ -119,51 +129,42 @@ async function askAI(text) {
           "Authorization": `Bearer ${GROQ_API_KEY}`
         },
         body: JSON.stringify({
-          model: "llama-3.1-8b-instant",
+          model: "openai/gpt-oss-20b",
           messages: [
             {
               role: "system",
               content:
-                "You are Giznoz AI. If code is needed, ALWAYS use:\nCODE:\n...\n\nEXPLAIN:\n... you are made by jergan studio "
+                "You are Giznoz AI. If code is needed, ALWAYS use:\nCODE:\n...\n\nEXPLAIN:\n... You are made by Jergan Studio."
             },
-            ...history,
-            { role: "user", content: text }
+            ...history
           ]
         })
       }
     );
 
     const data = await res.json();
-
     console.log("GROQ RESPONSE:", data);
 
-    messagesEl.lastChild.remove();
+    thinking.remove();
 
-    // 🔴 SHOW REAL ERROR
     if (!res.ok) {
       addAI("HTTP ERROR: " + (data.error?.message || res.statusText));
-      return;
-    }
-
-    if (data.error) {
-      addAI("GROQ ERROR: " + data.error.message);
       return;
     }
 
     const reply = data?.choices?.[0]?.message?.content;
 
     if (!reply) {
-      addAI("No response. Check console (F12).");
+      addAI("No response returned by Groq. Check the console (F12).");
       return;
     }
 
     history.push({ role: "assistant", content: reply });
     addAI(reply);
-
   } catch (err) {
     console.error(err);
-    messagesEl.lastChild.remove();
-    addAI("Network error (fetch failed).");
+    thinking.remove();
+    addAI("Network error (fetch failed). Check your connection and Groq API setup.");
   }
 }
 
@@ -179,6 +180,5 @@ form.addEventListener("submit", (e) => {
   input.value = "";
 
   history.push({ role: "user", content: text });
-
   askAI(text);
 });
