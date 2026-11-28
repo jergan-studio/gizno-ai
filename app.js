@@ -1,4 +1,4 @@
-const GROQ_API_KEY = "not giving it";
+const GROQ_API_KEY = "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";
 
 const messagesEl = document.getElementById("messages");
 const form = document.getElementById("input-form");
