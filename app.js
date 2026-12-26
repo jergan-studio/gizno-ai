@@ -143,10 +143,21 @@ async function askAI(text) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text, history, memory })
     });
-    const data = await response.json();
+    const responseText = await response.text();
+    let data;
+    try {
+      data = responseText ? JSON.parse(responseText) : {};
+    } catch {
+      console.error("Giznoz API returned non-JSON:", response.status, responseText.slice(0, 500));
+      throw new Error(
+        response.status >= 500
+          ? "Giznoz's server returned an error (HTTP " + response.status + "). Check the Vercel function logs."
+          : "The server returned an unexpected response (HTTP " + response.status + ")."
+      );
+    }
     loading.remove();
     if (!response.ok) {
-      const errorText = "**Error:** " + (data.error || response.statusText);
+      const errorText = "**Error:** " + (data.error || response.statusText || ("HTTP " + response.status));
       addMessageToScreen("assistant", errorText);
       saveMessage("assistant", errorText);
       return;
