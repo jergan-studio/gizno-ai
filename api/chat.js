@@ -8,7 +8,7 @@ function decodeHtml(value) {
     .replace(/&#x27;|&#39;/g, "'")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
-    .replace(/&#(\\d+);/g, (_, code) => String.fromCharCode(Number(code)));
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
 }
 
 async function searchWeb(query) {
@@ -29,10 +29,10 @@ async function searchWeb(query) {
   }
 
   const results = [];
-  const blocks = html.match(/<div[^>]*class="[^"]*result[^"]*"[^>]*>[\\s\\S]*?(?=<div[^>]*class="[^"]*result[^"]*"|$)/gi) || [];
+  const blocks = html.match(/<div[^>]*class="[^"]*result[^"]*"[^>]*>[\s\S]*?(?=<div[^>]*class="[^"]*result[^"]*"|$)/gi) || [];
 
   for (const block of blocks) {
-    const link = block.match(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\\s\\S]*?)<\\/a>/i);
+    const link = block.match(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
     if (!link) continue;
 
     let url = decodeHtml(link[1]);
@@ -43,13 +43,13 @@ async function searchWeb(query) {
       else url = parsed.href;
     } catch {}
 
-    const snippetMatch = block.match(/<(?:a|div)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\\s\\S]*?)<\\/(?:a|div)>/i);
+    const snippetMatch = block.match(/<(?:a|div)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div)>/i);
     const title = decodeHtml(link[2].replace(/<[^>]*>/g, "").trim());
     const snippet = snippetMatch
-      ? decodeHtml(snippetMatch[1].replace(/<[^>]*>/g, "").replace(/\\s+/g, " ").trim())
+      ? decodeHtml(snippetMatch[1].replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim())
       : "";
 
-    if (title && /^https?:\\/\\//i.test(url)) {
+    if (title && /^https?:\/\//i.test(url)) {
       results.push({ title, url, snippet, source: "DuckDuckGo" });
     }
     if (results.length >= 8) break;
@@ -74,7 +74,7 @@ module.exports = async function handler(req, res) {
       return res.status(400).json({ error: "Message is required." });
     }
 
-    const searchMatch = text.trim().match(/^A180\s*[:,-]?\s*(.+)$/i);
+    const searchMatch = text.trim().match(/^\/search\s*[:,-]?\s*(.+)$/i);
     const shouldSearch = Boolean(searchMatch);
     const query = shouldSearch ? searchMatch[1].trim() : "";
     if (shouldSearch && !query) {
