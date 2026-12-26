@@ -1,72 +1,64 @@
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 
-// Same DuckDuckGo Instant Answer API and request style used by Jref.
-async function searchWeb(query) {
-  const apiUrl = "https://api.duckduckgo.com/?q=" +
-    encodeURIComponent(query) + "&format=json&no_html=1&skip_disambig=1";
+// Search DuckDuckGo's HTML results page, like a normal browser search.
+function decodeHtml(value) {
+  return value
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&#(\\d+);/g, (_, code) => String.fromCharCode(Number(code)));
+}
 
-  const response = await fetch(apiUrl, {
+async function searchWeb(query) {
+  const searchUrl = "https://html.duckduckgo.com/html/?q=" + encodeURIComponent(query);
+  const response = await fetch(searchUrl, {
     method: "GET",
     headers: {
-      Accept: "application/json",
-      "User-Agent": "Mozilla/5.0 (compatible; GiznozAI/1.0; +https://jerganstudio.vercel.app/)"
+      Accept: "text/html,application/xhtml+xml",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
     },
     redirect: "follow"
   });
 
-  const raw = await response.text();
+  const html = await response.text();
   if (!response.ok) {
-    console.error("DuckDuckGo HTTP error:", response.status, raw.slice(0, 300));
+    console.error("DuckDuckGo HTTP error:", response.status, html.slice(0, 300));
     throw new Error("DuckDuckGo returned HTTP " + response.status);
   }
 
-  let data;
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    throw new Error("DuckDuckGo returned an invalid response.");
-  }
-
   const results = [];
-  if (data.AbstractText && data.AbstractURL) {
-    results.push({
-      title: data.Heading || query,
-      url: data.AbstractURL,
-      snippet: data.AbstractText,
-      source: data.AbstractSource || "DuckDuckGo"
-    });
-  }
+  const blocks = html.match(/<div[^>]*class="[^"]*result[^"]*"[^>]*>[\\s\\S]*?(?=<div[^>]*class="[^"]*result[^"]*"|$)/gi) || [];
 
-  if (data.Answer) {
-    results.push({
-      title: data.Heading || "DuckDuckGo instant answer",
-      url: data.AnswerURL || "https://duckduckgo.com/?q=" + encodeURIComponent(query),
-      snippet: data.Answer,
-      source: data.AnswerType || "DuckDuckGo"
-    });
-  }
+  for (const block of blocks) {
+    const link = block.match(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\\s\\S]*?)<\\/a>/i);
+    if (!link) continue;
 
-  function addTopic(topic) {
-    if (topic && topic.FirstURL && topic.Text) {
-      results.push({
-        title: topic.Text.split(" - ")[0].slice(0, 140),
-        url: topic.FirstURL,
-        snippet: topic.Text,
-        source: "DuckDuckGo"
-      });
+    let url = decodeHtml(link[1]);
+    try {
+      const parsed = new URL(url, "https://duckduckgo.com");
+      const redirected = parsed.searchParams.get("uddg");
+      if (redirected) url = redirected;
+      else url = parsed.href;
+    } catch {}
+
+    const snippetMatch = block.match(/<(?:a|div)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\\s\\S]*?)<\\/(?:a|div)>/i);
+    const title = decodeHtml(link[2].replace(/<[^>]*>/g, "").trim());
+    const snippet = snippetMatch
+      ? decodeHtml(snippetMatch[1].replace(/<[^>]*>/g, "").replace(/\\s+/g, " ").trim())
+      : "";
+
+    if (title && /^https?:\\/\\//i.test(url)) {
+      results.push({ title, url, snippet, source: "DuckDuckGo" });
     }
-    if (Array.isArray(topic?.Topics)) topic.Topics.forEach(addTopic);
+    if (results.length >= 8) break;
   }
 
-  for (const topic of Array.isArray(data.RelatedTopics) ? data.RelatedTopics : []) {
-    addTopic(topic);
-  }
-
-  return results
-    .filter((item, index, all) => item.url && all.findIndex(other => other.url === item.url) === index)
-    .slice(0, 12);
+  return results.filter((item, index, all) =>
+    all.findIndex(other => other.url === item.url) === index
+  );
 }
-
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
@@ -86,7 +78,7 @@ module.exports = async function handler(req, res) {
     const shouldSearch = Boolean(searchMatch);
     const query = shouldSearch ? searchMatch[1].trim() : "";
     if (shouldSearch && !query) {
-      return res.status(400).json({ error: "Add a question after A180. Example: A180 what is JVE?" });
+      return res.status(400).json({ error: "Add a question after /search. Example: /search what is JVE?" });
     }
 
     let results = [];
