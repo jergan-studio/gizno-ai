@@ -9,26 +9,26 @@ function decodeHtml(value) {
     .replace(/&#x27;|&#39;/g, "'")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
-    .replace(/&#(\\d+);/g, (_, code) => String.fromCharCode(Number(code)));
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
 }
 
 function extractResultsFromHtml(html) {
   const results = [];
-  const blocks = html.match(/<div[^>]*class="[^"]*result[^"]*"[^>]*>[\\s\\S]*?(?=<div[^>]*class="[^"]*result[^"]*"|$)/gi) || [];
+  const blocks = html.match(/<div[^>]*class="[^"]*result[^"]*"[^>]*>[\s\S]*?(?=<div[^>]*class="[^"]*result[^"]*"|$)/gi) || [];
   for (const block of blocks) {
-    const link = block.match(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\\s\\S]*?)<\\/a>/i);
+    const link = block.match(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
     if (!link) continue;
     let url = decodeHtml(link[1]);
     try {
       const parsed = new URL(url, "https://duckduckgo.com");
       url = parsed.searchParams.get("uddg") || parsed.href;
     } catch {}
-    const snippetMatch = block.match(/<(?:a|div)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\\s\\S]*?)<\\/(?:a|div)>/i);
+    const snippetMatch = block.match(/<(?:a|div)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div)>/i);
     const title = decodeHtml(link[2].replace(/<[^>]*>/g, "").trim());
     const snippet = snippetMatch
-      ? decodeHtml(snippetMatch[1].replace(/<[^>]*>/g, "").replace(/\\s+/g, " ").trim())
+      ? decodeHtml(snippetMatch[1].replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim())
       : "";
-    if (title && /^https?:\\/\\//i.test(url)) results.push({ title, url, snippet, source: "DuckDuckGo" });
+    if (title && /^https?:\/\//i.test(url)) results.push({ title, url, snippet, source: "DuckDuckGo" });
     if (results.length >= 8) break;
   }
   return results;
@@ -37,14 +37,14 @@ function extractResultsFromHtml(html) {
 function extractResultsFromReader(text) {
   const results = [];
   // Jina Reader converts DuckDuckGo's result links into Markdown links.
-  const linkPattern = /\\[([^\\]]{3,200})\\]\\((https?:\\/\\/[^\\s)]+)\\)/g;
+  const linkPattern = /\[([^\]]{3,200})\]\((https?:\/\/[^\s)]+)\)/g;
   let match;
   while ((match = linkPattern.exec(text)) && results.length < 8) {
-    const title = match[1].replace(/\\*\\*/g, "").trim();
+    const title = match[1].replace(/\*\*/g, "").trim();
     const url = match[2].replace(/&amp;/g, "&");
-    if (!title || /duckduckgo\\.com\\/(?:html|lite)/i.test(url)) continue;
+    if (!title || /duckduckgo\.com\/(?:html|lite)/i.test(url)) continue;
     const tail = text.slice(linkPattern.lastIndex, linkPattern.lastIndex + 500);
-    const snippet = tail.split(/\\n\\s*\\n/)[0].replace(/^[:\\s-]+/, "").replace(/\\s+/g, " ").trim();
+    const snippet = tail.split(/\n\s*\n/)[0].replace(/^[:\s-]+/, "").replace(/\s+/g, " ").trim();
     results.push({ title, url, snippet, source: "DuckDuckGo" });
   }
   return results;
