@@ -1,111 +1,63 @@
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 
-// DuckDuckGo blocks some serverless IP addresses (including Vercel) with HTTP 403.
-// Try its HTML endpoint through Jina Reader first, then try DuckDuckGo directly.
-function decodeHtml(value) {
-  return value
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&#x27;|&#39;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
-}
-
-function extractResultsFromHtml(html) {
-  const results = [];
-  const blocks = html.match(/<div[^>]*class="[^"]*result[^"]*"[^>]*>[\s\S]*?(?=<div[^>]*class="[^"]*result[^"]*"|$)/gi) || [];
-  for (const block of blocks) {
-    const link = block.match(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
-    if (!link) continue;
-    let url = decodeHtml(link[1]);
-    try {
-      const parsed = new URL(url, "https://duckduckgo.com");
-      url = parsed.searchParams.get("uddg") || parsed.href;
-    } catch {}
-    const snippetMatch = block.match(/<(?:a|div)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div)>/i);
-    const title = decodeHtml(link[2].replace(/<[^>]*>/g, "").trim());
-    const snippet = snippetMatch
-      ? decodeHtml(snippetMatch[1].replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim())
-      : "";
-    if (title && /^https?:\/\//i.test(url)) results.push({ title, url, snippet, source: "DuckDuckGo" });
-    if (results.length >= 8) break;
-  }
-  return results;
-}
-
-function extractResultsFromReader(text) {
-  const results = [];
-  // Jina Reader converts DuckDuckGo's result links into Markdown links.
-  const linkPattern = /\[([^\]]{3,200})\]\((https?:\/\/[^\s)]+)\)/g;
-  let match;
-  while ((match = linkPattern.exec(text)) && results.length < 8) {
-    const title = match[1].replace(/\*\*/g, "").trim();
-    const url = match[2].replace(/&amp;/g, "&");
-    // Never treat DuckDuckGo's own challenge pages, challenge images, or proxy pages as search results.
-    let hostname = "";
-    try { hostname = new URL(url).hostname.toLowerCase(); } catch { continue; }
-    if (
-      !title ||
-      hostname === "duckduckgo.com" ||
-      hostname.endsWith(".duckduckgo.com") ||
-      hostname === "jina.ai" ||
-      hostname.endsWith(".jina.ai") ||
-      /\/assets\/anomaly\/images\/challenge\//i.test(url) ||
-      /\.(?:jpg|jpeg|png|gif|webp)(?:[?#]|$)/i.test(url)
-    ) continue;
-    const tail = text.slice(linkPattern.lastIndex, linkPattern.lastIndex + 500);
-    const snippet = tail.split(/\n\s*\n/)[0].replace(/^[:\s-]+/, "").replace(/\s+/g, " ").trim();
-    results.push({ title, url, snippet, source: "DuckDuckGo" });
-  }
-  return results;
-}
-
+// Use the same DuckDuckGo Instant Answer API and parsing approach as Jref.
 async function searchWeb(query) {
-  const encoded = encodeURIComponent(query);
-  const target = "https://html.duckduckgo.com/html/?q=" + encoded;
-  let lastStatus = 0;
+  const apiUrl = "https://api.duckduckgo.com/?q=" +
+    encodeURIComponent(query) +
+    "&format=json&no_html=1&skip_disambig=1";
 
-  // Jina Reader fetches the DuckDuckGo page from outside Vercel's blocked IP range.
+  const response = await fetch(apiUrl, {
+    method: "GET",
+    headers: {
+      Accept: "application/json",
+      "User-Agent": "Mozilla/5.0 (compatible; GiznozAI/1.0; +https://gizno-ai.vercel.app/)"
+    },
+    redirect: "follow"
+  });
+
+  const responseText = await response.text();
+  if (!response.ok) {
+    console.error("DuckDuckGo HTTP error:", response.status, responseText.slice(0, 300));
+    throw new Error("DuckDuckGo returned HTTP " + response.status);
+  }
+
+  let data;
   try {
-    const proxyResponse = await fetch("https://r.jina.ai/http://" + target.slice("https://".length), {
-      headers: { Accept: "text/plain", "X-Return-Format": "markdown" }
-    });
-    const body = await proxyResponse.text();
-    if (proxyResponse.ok) {
-      const parsed = extractResultsFromReader(body);
-      if (parsed.length) return parsed;
-    } else {
-      lastStatus = proxyResponse.status;
-    }
-  } catch (error) {
-    console.warn("DuckDuckGo reader proxy failed:", error.message);
+    data = JSON.parse(responseText);
+  } catch {
+    console.error("DuckDuckGo returned non-JSON data:", responseText.slice(0, 300));
+    throw new Error("DuckDuckGo returned an invalid response.");
   }
 
-  // Direct fallback for environments where DuckDuckGo does not block the request.
-  try {
-    const response = await fetch(target, {
-      headers: {
-        Accept: "text/html,application/xhtml+xml",
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
-      },
-      redirect: "follow"
+  const results = [];
+  if (data.AbstractText && data.AbstractURL) {
+    results.push({
+      title: data.Heading || query,
+      url: data.AbstractURL,
+      snippet: data.AbstractText,
+      source: data.AbstractSource || "DuckDuckGo"
     });
-    const html = await response.text();
-    if (response.ok) {
-      const parsed = extractResultsFromHtml(html);
-      if (parsed.length) return parsed;
-    } else {
-      lastStatus = response.status;
-    }
-  } catch (error) {
-    console.warn("Direct DuckDuckGo request failed:", error.message);
   }
 
-  if (lastStatus === 403) {
-    throw new Error("DuckDuckGo is blocking this server request (HTTP 403). The search proxy could not retrieve results either. Please try again later.");
+  function addTopic(topic) {
+    if (topic && topic.FirstURL && topic.Text) {
+      results.push({
+        title: topic.Text.split(" - ")[0].slice(0, 140),
+        url: topic.FirstURL,
+        snippet: topic.Text,
+        source: "DuckDuckGo"
+      });
+    }
   }
-  return [];
+
+  for (const topic of Array.isArray(data.RelatedTopics) ? data.RelatedTopics : []) {
+    addTopic(topic);
+    if (Array.isArray(topic?.Topics)) topic.Topics.forEach(addTopic);
+  }
+
+  return results
+    .filter((item, index, all) => all.findIndex(other => other.url === item.url) === index)
+    .slice(0, 8);
 }
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") {
