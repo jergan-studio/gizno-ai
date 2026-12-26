@@ -1,6 +1,7 @@
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 
-// Search DuckDuckGo's HTML results page, like a normal browser search.
+// DuckDuckGo blocks some serverless IP addresses (including Vercel) with HTTP 403.
+// Try its HTML endpoint through Jina Reader first, then try DuckDuckGo directly.
 function decodeHtml(value) {
   return value
     .replace(/&amp;/g, "&")
@@ -8,56 +9,92 @@ function decodeHtml(value) {
     .replace(/&#x27;|&#39;/g, "'")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
-    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
+    .replace(/&#(\\d+);/g, (_, code) => String.fromCharCode(Number(code)));
 }
 
-async function searchWeb(query) {
-  const searchUrl = "https://html.duckduckgo.com/html/?q=" + encodeURIComponent(query);
-  const response = await fetch(searchUrl, {
-    method: "GET",
-    headers: {
-      Accept: "text/html,application/xhtml+xml",
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
-    },
-    redirect: "follow"
-  });
-
-  const html = await response.text();
-  if (!response.ok) {
-    console.error("DuckDuckGo HTTP error:", response.status, html.slice(0, 300));
-    throw new Error("DuckDuckGo returned HTTP " + response.status);
-  }
-
+function extractResultsFromHtml(html) {
   const results = [];
-  const blocks = html.match(/<div[^>]*class="[^"]*result[^"]*"[^>]*>[\s\S]*?(?=<div[^>]*class="[^"]*result[^"]*"|$)/gi) || [];
-
+  const blocks = html.match(/<div[^>]*class="[^"]*result[^"]*"[^>]*>[\\s\\S]*?(?=<div[^>]*class="[^"]*result[^"]*"|$)/gi) || [];
   for (const block of blocks) {
-    const link = block.match(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    const link = block.match(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\\s\\S]*?)<\\/a>/i);
     if (!link) continue;
-
     let url = decodeHtml(link[1]);
     try {
       const parsed = new URL(url, "https://duckduckgo.com");
-      const redirected = parsed.searchParams.get("uddg");
-      if (redirected) url = redirected;
-      else url = parsed.href;
+      url = parsed.searchParams.get("uddg") || parsed.href;
     } catch {}
-
-    const snippetMatch = block.match(/<(?:a|div)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div)>/i);
+    const snippetMatch = block.match(/<(?:a|div)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\\s\\S]*?)<\\/(?:a|div)>/i);
     const title = decodeHtml(link[2].replace(/<[^>]*>/g, "").trim());
     const snippet = snippetMatch
-      ? decodeHtml(snippetMatch[1].replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim())
+      ? decodeHtml(snippetMatch[1].replace(/<[^>]*>/g, "").replace(/\\s+/g, " ").trim())
       : "";
-
-    if (title && /^https?:\/\//i.test(url)) {
-      results.push({ title, url, snippet, source: "DuckDuckGo" });
-    }
+    if (title && /^https?:\\/\\//i.test(url)) results.push({ title, url, snippet, source: "DuckDuckGo" });
     if (results.length >= 8) break;
   }
+  return results;
+}
 
-  return results.filter((item, index, all) =>
-    all.findIndex(other => other.url === item.url) === index
-  );
+function extractResultsFromReader(text) {
+  const results = [];
+  // Jina Reader converts DuckDuckGo's result links into Markdown links.
+  const linkPattern = /\\[([^\\]]{3,200})\\]\\((https?:\\/\\/[^\\s)]+)\\)/g;
+  let match;
+  while ((match = linkPattern.exec(text)) && results.length < 8) {
+    const title = match[1].replace(/\\*\\*/g, "").trim();
+    const url = match[2].replace(/&amp;/g, "&");
+    if (!title || /duckduckgo\\.com\\/(?:html|lite)/i.test(url)) continue;
+    const tail = text.slice(linkPattern.lastIndex, linkPattern.lastIndex + 500);
+    const snippet = tail.split(/\\n\\s*\\n/)[0].replace(/^[:\\s-]+/, "").replace(/\\s+/g, " ").trim();
+    results.push({ title, url, snippet, source: "DuckDuckGo" });
+  }
+  return results;
+}
+
+async function searchWeb(query) {
+  const encoded = encodeURIComponent(query);
+  const target = "https://html.duckduckgo.com/html/?q=" + encoded;
+  let lastStatus = 0;
+
+  // Jina Reader fetches the DuckDuckGo page from outside Vercel's blocked IP range.
+  try {
+    const proxyResponse = await fetch("https://r.jina.ai/http://" + target.slice("https://".length), {
+      headers: { Accept: "text/plain", "X-Return-Format": "markdown" }
+    });
+    const body = await proxyResponse.text();
+    if (proxyResponse.ok) {
+      const parsed = extractResultsFromReader(body);
+      if (parsed.length) return parsed;
+    } else {
+      lastStatus = proxyResponse.status;
+    }
+  } catch (error) {
+    console.warn("DuckDuckGo reader proxy failed:", error.message);
+  }
+
+  // Direct fallback for environments where DuckDuckGo does not block the request.
+  try {
+    const response = await fetch(target, {
+      headers: {
+        Accept: "text/html,application/xhtml+xml",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
+      },
+      redirect: "follow"
+    });
+    const html = await response.text();
+    if (response.ok) {
+      const parsed = extractResultsFromHtml(html);
+      if (parsed.length) return parsed;
+    } else {
+      lastStatus = response.status;
+    }
+  } catch (error) {
+    console.warn("Direct DuckDuckGo request failed:", error.message);
+  }
+
+  if (lastStatus === 403) {
+    throw new Error("DuckDuckGo is blocking this server request (HTTP 403). The search proxy could not retrieve results either. Please try again later.");
+  }
+  return [];
 }
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") {
