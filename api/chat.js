@@ -42,7 +42,18 @@ function extractResultsFromReader(text) {
   while ((match = linkPattern.exec(text)) && results.length < 8) {
     const title = match[1].replace(/\*\*/g, "").trim();
     const url = match[2].replace(/&amp;/g, "&");
-    if (!title || /duckduckgo\.com\/(?:html|lite)/i.test(url)) continue;
+    // Never treat DuckDuckGo's own challenge pages, challenge images, or proxy pages as search results.
+    let hostname = "";
+    try { hostname = new URL(url).hostname.toLowerCase(); } catch { continue; }
+    if (
+      !title ||
+      hostname === "duckduckgo.com" ||
+      hostname.endsWith(".duckduckgo.com") ||
+      hostname === "jina.ai" ||
+      hostname.endsWith(".jina.ai") ||
+      /\/assets\/anomaly\/images\/challenge\//i.test(url) ||
+      /\.(?:jpg|jpeg|png|gif|webp)(?:[?#]|$)/i.test(url)
+    ) continue;
     const tail = text.slice(linkPattern.lastIndex, linkPattern.lastIndex + 500);
     const snippet = tail.split(/\n\s*\n/)[0].replace(/^[:\s-]+/, "").replace(/\s+/g, " ").trim();
     results.push({ title, url, snippet, source: "DuckDuckGo" });
