@@ -30,6 +30,7 @@ async function searchWeb(query) {
     const snippet = block.match(/<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>|<div[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/div>/i);
     if (!link) continue;
     let href = decodeHtml(link[1]);
+    if (href.startsWith("//")) href = "https:" + href;
     const uddg = href.match(/[?&]uddg=([^&]+)/);
     if (uddg) href = decodeURIComponent(uddg[1]);
     if (!/^https?:\/\//i.test(href)) continue;
