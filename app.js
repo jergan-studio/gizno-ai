@@ -49,7 +49,7 @@ function addAI(content) {
 async function askAI(text) {
   const loading = document.createElement("div");
   loading.className = "msg ai";
-  loading.textContent = /^A180\b/i.test(text)
+  loading.textContent = /^\/search\b/i.test(text)
     ? "Searching DuckDuckGo and thinking..."
     : "Thinking...";
   messagesEl.appendChild(loading);
